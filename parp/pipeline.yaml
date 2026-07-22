@@ -1,0 +1,124 @@
+# PARP — Proactive Application Reliability Pipeline
+#
+# One YAML. One pipeline. End-to-end from "EventBridge fires" to "PR merged".
+#
+# ── How it runs ──────────────────────────────────────────────────────────────
+#
+#   POLL_METRICS (daily, EventBridge)
+#        │
+#        ▼
+#   [ triage ]           type: trigger — fans out into N independent jobs
+#        │                              one job per new anomaly detected
+#        │  ×N jobs
+#        ▼
+#   [ leadership_gate ]  type: gate — Execute Now / Backlog / Delete in Slack
+#        │                            pipeline is suspended here; zero resources
+#        │  on_approve: context       consumed while leadership decides
+#        ▼
+#   [ context ]          type: tool — context builder (APM + AST + RAG)
+#        ▼
+#   [ plan ]             type: tool — Claude Sonnet → remediation plan
+#        ▼
+#   [ approval_gate ]    type: gate — engineer Approve / Reject / Modify
+#        │  on_approve: codegen
+#        ▼
+#   [ codegen ]          type: tool — Claude Sonnet → diff → git apply → mvn test
+#        ▼
+#   [ create_pr ]        type: tool — git push → GitHub PR → Jira → Slack
+#
+# No classify stage. Triage already qualifies the anomaly — it checked Datadog
+# thresholds, deduped the fingerprint, and leadership explicitly approved.
+# A second LLM-based eligibility check is redundant for observability tickets.
+#
+# REINDEX_DELTA (GitHub webhook, post-merge) stays outside this pipeline.
+# It is infrastructure maintenance — not a stage in any job's lifecycle.
+
+pipeline:
+  name: parp-execution
+
+  consumer:
+    type: sqs
+    queue_url: "${PARP_SQS_QUEUE_URL}"
+    endpoint_url: "${AWS_ENDPOINT_URL}"
+    wait_seconds: 20
+    visibility_timeout: 1800
+
+  # "persistent" means: a real store is required — inject it with .use_state_store().
+  # pipegate does not choose the database. PARP wires DynamoDBStateStore in
+  # pipeline_runner.py. Use Redis, Postgres, or any PipelineStateStore implementation.
+  state_store:
+    type: persistent
+
+  # Maps inbound SQS message types to their entry stage.
+  # REINDEX_DELTA is absent — it falls to the fallback handler.
+  message_type_to_stage:
+    POLL_METRICS:    triage         # trigger — spawns N anomaly jobs
+    PIPEGATE_RESUME: null           # reads stage= field from the message body
+
+  stages:
+
+    # ── Part 1: Observability Triage ─────────────────────────────────────────
+    #
+    # One POLL_METRICS message → N pipeline jobs (one per new anomaly).
+    # Deduplication happens inside TriageTool — no job is spawned for anomalies
+    # already active or in-execution.
+    - name: triage
+      type: trigger
+      tool: triage
+
+    # Pipeline suspends here. Zero resources consumed while leadership reads.
+    # Slack message has Execute Now / Move to Backlog / Delete buttons.
+    # job.metadata carries the anomaly context (service, severity, APM, Jira ID)
+    # so LeadershipGate.send() can build the Slack message without re-fetching.
+    - name: leadership_gate
+      type: gate
+      transport: slack_leadership
+      channel: "${SLACK_CHANNEL_LEADERSHIP}"
+      timeout: 72h              # 3 days — leadership reviews at their own pace
+      on_approve: context       # advance directly to context building
+      on_reject: abort
+
+    # ── Part 2: Story Execution ──────────────────────────────────────────────
+    #
+    # Every job that clears the leadership gate runs these five stages.
+    # Triage is the qualifier — no second eligibility check needed.
+
+    # Stage 1: Context Builder
+    # Assembles codebase context: static docs + AST (tree-sitter) + semantic RAG.
+    # Merges historical APM evidence (from job.metadata) with fresh 24h traces.
+    - name: context
+      type: tool
+      tool: context
+
+    # Stage 2: Plan Generator
+    # Claude Sonnet → structured remediation plan. No code written yet.
+    # On Modify, engineer feedback arrives in job.state["_message"]["feedback"].
+    - name: plan
+      type: tool
+      tool: plan
+
+    # Stage 3: Engineer Plan Approval
+    # Pipeline suspends here. Zero resources consumed while the engineer reads.
+    # Resumes when engineer clicks Approve / Reject / Modify in Slack.
+    - name: approval_gate
+      type: gate
+      transport: slack
+      channel: "${SLACK_CHANNEL_RELIABILITY}"
+      timeout: 24h
+      on_approve: codegen       # advance to Stage 4
+      on_reject: abort
+      on_modify: plan           # re-enter Stage 2 with feedback
+
+    # Stage 4: Code Generator + Test Runner
+    # Claude Sonnet → replacement blocks → DiffBuilder → git apply → mvn test.
+    # Self-corrects on test failure (max cfg.max_self_correction_retries).
+    - name: codegen
+      type: tool
+      tool: codegen
+
+    # Stage 5: PR Creator
+    # git push → GitHub PR → Jira "In Review" → Slack #checkout-prs.
+    # Engineer reviews and merges manually. PARP never auto-merges.
+    - name: create_pr
+      type: tool
+      tool: create_pr

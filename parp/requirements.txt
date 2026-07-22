@@ -1,0 +1,44 @@
+# Web framework + server
+fastapi>=0.111.0
+uvicorn[standard]>=0.30.0
+
+# AWS SDK (async)
+aioboto3>=13.0.0
+boto3>=1.34.0          # sync — startup SSM load only
+
+# Async HTTP client (Datadog, Jira, Ollama)
+httpx>=0.27.0
+
+# LLM backends
+anthropic>=0.30.0      # local dev (BEDROCK_MODE=anthropic)
+
+# Slack
+slack-sdk>=3.27.0
+
+# GitHub
+PyGithub>=2.3.0
+
+# YAML parsing (pipegate pipeline.yaml)
+pyyaml>=6.0.1
+
+# Workflow runtime — https://pypi.org/project/pipegate/ (aws extra: SQS + DynamoDB store)
+pipegate[aws]>=0.1.0
+
+# Data validation
+pydantic>=2.7.0
+pydantic-settings>=2.3.0
+
+# Vector index (local dev)
+faiss-cpu>=1.8.0
+
+# AST parsing
+tree-sitter>=0.23.0
+tree-sitter-java>=0.23.0
+
+# Numerical (anomaly detection)
+numpy>=1.26.0
+
+# Testing
+pytest>=8.0
+pytest-asyncio>=0.23   # async def test_*() support — Java equivalent: JUnit 5 async support
+pytest-mock>=3.14      # mocker fixture — Java equivalent: Mockito injected by Spring Test

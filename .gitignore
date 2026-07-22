@@ -1,0 +1,44 @@
+# Secrets — never commit
+.env.local
+.env
+*.env
+
+# Planning docs — not portfolio material
+*.docx.pdf
+*.docx
+*.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local data
+/tmp/
+*.index
+*.faiss
+
+# Java
+target/
+*.class
+*.jar
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# Cursor / Claude local settings
+.claude/
+
+# Local debug scripts (scratch files, not part of the application)
+debug_*.py
+
+# macOS
+.DS_Store
